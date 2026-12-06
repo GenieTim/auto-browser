@@ -408,6 +408,21 @@ class FillCleverlyInstruction {
   }
 
   /**
+   * Check if a value is a boolean-like string/boolean (for checkbox matching)
+   *
+   * @param {string|boolean} value the value to check
+   * @returns {boolean} true if the value represents a boolean state
+   */
+  isBooleanLike(value) {
+    if (typeof value === 'boolean') return true
+    if (typeof value === 'string') {
+      const normalized = value.toLowerCase().trim()
+      return ['true', 'false', 'yes', 'no', '1', '0', 'on', 'off', 'checked'].includes(normalized)
+    }
+    return false
+  }
+
+  /**
    * Check if a value should be treated as "true" for checkbox purposes
    *
    * @param {string} value the value to check
@@ -443,24 +458,9 @@ class FillCleverlyInstruction {
       const inputs = document.querySelectorAll('input, textarea, select')
 
       inputs.forEach((input, index) => {
-        // Skip if already filled (and not empty)
-        if (input.value && input.value.trim() !== '') {
-          return
-        }
-
-        // Skip if not visible (honeypot detection)
-        const style = window.getComputedStyle(input)
-        if (
-          style.display === 'none' ||
-          style.visibility === 'hidden' ||
-          style.opacity === '0' ||
-          input.offsetParent === null
-        ) {
-          return
-        }
+        const type = input.type ? input.type.toLowerCase() : ''
 
         // Skip submit, button, hidden, and other non-data input types
-        const type = input.type ? input.type.toLowerCase() : ''
         if (
           type === 'submit' ||
           type === 'button' ||
@@ -469,6 +469,46 @@ class FillCleverlyInstruction {
           type === 'reset'
         ) {
           return
+        }
+
+        // Skip if already filled (checkboxes/radios use .checked, not .value)
+        if (type === 'checkbox' || type === 'radio') {
+          if (input.checked) {
+            return
+          }
+        } else if (input.value && input.value.trim() !== '') {
+          return
+        }
+
+        // Find associated label early (used for both visibility of custom controls and matching)
+        let labelEl = null
+        if (input.id) {
+          labelEl = document.querySelector(`label[for="${input.id}"]`)
+        }
+        if (!labelEl) {
+          labelEl = input.closest('label')
+        }
+
+        // Skip if not visible (honeypot detection)
+        // Note: custom checkboxes/radios (e.g. Bootstrap .custom-control-input) often use opacity: 0
+        const style = window.getComputedStyle(input)
+        const isCheckable = type === 'checkbox' || type === 'radio'
+        if (style.display === 'none' || style.visibility === 'hidden') {
+          return
+        }
+        if (!isCheckable && style.opacity === '0') {
+          return
+        }
+        if (input.offsetParent === null && style.position !== 'fixed') {
+          const labelVisible =
+            isCheckable &&
+            labelEl &&
+            window.getComputedStyle(labelEl).display !== 'none' &&
+            window.getComputedStyle(labelEl).visibility !== 'hidden' &&
+            labelEl.offsetParent !== null
+          if (!labelVisible) {
+            return
+          }
         }
 
         // Gather all relevant text that might match selectors
@@ -483,18 +523,23 @@ class FillCleverlyInstruction {
         if (input.getAttribute('data-label')) matchableText.push(input.getAttribute('data-label'))
         if (input.title) matchableText.push(input.title)
 
-        // Find associated label
-        let labelText = ''
-        if (input.id) {
-          const label = document.querySelector(`label[for="${input.id}"]`)
-          if (label) labelText = label.textContent
+        // For <select> elements, include placeholder/empty-value option text (e.g. "Anrede")
+        if (input.tagName.toLowerCase() === 'select') {
+          const options = Array.from(input.options || [])
+          const placeholderOptions = options.filter(opt => opt.value === '' || opt.disabled)
+          if (placeholderOptions.length > 0) {
+            placeholderOptions.forEach(opt => {
+              if (opt.text) matchableText.push(opt.text.trim())
+            })
+          } else if (options.length > 0 && options[0].text) {
+            matchableText.push(options[0].text.trim())
+          }
         }
-        if (!labelText) {
-          // Check if input is inside a label
-          const parentLabel = input.closest('label')
-          if (parentLabel) labelText = parentLabel.textContent
+
+        // Add associated label text
+        if (labelEl && labelEl.textContent) {
+          matchableText.push(labelEl.textContent)
         }
-        if (labelText) matchableText.push(labelText)
 
         // Create a unique selector for this field
         let selector = ''
@@ -536,10 +581,14 @@ class FillCleverlyInstruction {
         return
       }
 
-      // Check if field already has a value
+      // Check if field already has a value (checkboxes/radios use .checked)
       const hasValue = await driver.evaluate(sel => {
         const el = document.querySelector(sel)
         if (!el) return false
+        const type = el.type ? el.type.toLowerCase() : ''
+        if (type === 'checkbox' || type === 'radio') {
+          return Boolean(el.checked)
+        }
         return el.value && el.value.trim() !== ''
       }, fieldInfo.selector)
 
@@ -555,6 +604,11 @@ class FillCleverlyInstruction {
       const matches = []
 
       for (const field of this.globalFields) {
+        // Checkboxes should only match boolean-like configs (not text/email configs whose words appear in label text)
+        if (fieldInfo.inputType === 'checkbox' && !this.isBooleanLike(field.text)) {
+          continue
+        }
+
         // Only use text-based selectors (no CSS syntax)
         const textSelectors = field.selectors.filter(
           sel => this.isTextBasedSelector(sel)
@@ -563,8 +617,12 @@ class FillCleverlyInstruction {
         for (const textSelector of textSelectors) {
           const normalizedSelector = this.replaceVariables(textSelector).toLowerCase()
 
-          // Split matchable text into individual words and also keep compound identifiers
-          const matchableWords = fieldInfo.matchableText.split(/[\s_-]+/)
+          // Strip punctuation (e.g. trailing '*' on required labels/placeholders like "Vorname*", "PLZ*")
+          const cleanedMatchableText = fieldInfo.matchableText.replace(/[^\p{L}\p{N}\s_-]+/gu, ' ')
+          // Split matchable text into individual words and also keep compound hyphen/underscore tokens
+          const splitWords = cleanedMatchableText.split(/[\s_-]+/).filter(Boolean)
+          const compoundWords = cleanedMatchableText.split(/\s+/).filter(Boolean)
+          const matchableWords = [...new Set([...splitWords, ...compoundWords])]
 
           // Check for exact word match (highest priority)
           const hasExactMatch = matchableWords.some(word => word === normalizedSelector)
@@ -573,7 +631,7 @@ class FillCleverlyInstruction {
           // For very short selectors (<=4 chars), require exact match to avoid false positives
           let hasPartialMatch = false
           if (normalizedSelector.length > 4) {
-            hasPartialMatch = fieldInfo.matchableText.includes(normalizedSelector)
+            hasPartialMatch = cleanedMatchableText.includes(normalizedSelector)
           } else {
             // For short selectors, only match if it's a complete word or at word boundaries
             hasPartialMatch = matchableWords.some(word =>
@@ -584,7 +642,13 @@ class FillCleverlyInstruction {
           }
 
           if (hasExactMatch || hasPartialMatch) {
-            const priority = hasExactMatch ? 1000000 + normalizedSelector.length : normalizedSelector.length
+            const typeBonus =
+              fieldInfo.inputType === 'email' && String(field.text).includes('@')
+                ? 10000000
+                : 0
+            const priority =
+              typeBonus +
+              (hasExactMatch ? 1000000 + normalizedSelector.length : normalizedSelector.length)
             this.logger.log(`     🔸 Match found: "${textSelector}" (priority: ${priority}, exact: ${hasExactMatch}) -> "${field.text}"`)
             matches.push({
               field,

@@ -61,7 +61,10 @@ class BrowseCommand extends Command {
       }
     })
 
-    await this.driver.close()
+    if (this.driver && !this.driver.isClosed()) {
+      await this.driver.close()
+    }
+
     await this.browser.close()
     if (this.errorCount <= 0) {
       this.log('✅ All pages processed successfully!')
@@ -152,10 +155,34 @@ class BrowseCommand extends Command {
   }
 
   /**
+   * Ensure this.driver points to an open, attached page.
+   */
+  async ensureActivePage() {
+    if (this.driver && !this.driver.isClosed() && !this.driver.mainFrame()?.detached) {
+      return
+    }
+
+    const pages = await this.browser.pages()
+    const activePage = [...pages].reverse().find(page => !page.isClosed() && !page.mainFrame()?.detached)
+    if (activePage) {
+      this.driver = activePage
+      return
+    }
+
+    if (this.driver && !this.driver.isClosed()) {
+      await this.driver.close().catch(() => {})
+    }
+
+    await this.openNewPage()
+  }
+
+  /**
    * Reset the browser instance
    */
   async destroy() {
-    await this.driver.close()
+    if (this.driver && !this.driver.isClosed()) {
+      await this.driver.close()
+    }
   }
 
   /**
@@ -163,7 +190,10 @@ class BrowseCommand extends Command {
    * Don't know yet – restarting page is most stable.
    */
   async restart() {
-    await this.driver.close()
+    if (this.driver && !this.driver.isClosed()) {
+      await this.driver.close()
+    }
+
     this.driver = await this.browser.newPage()
   }
 
@@ -173,6 +203,7 @@ class BrowseCommand extends Command {
    * @param {string} filename the name of the file with the instructions
    */
   async runPage(filename) {
+    await this.ensureActivePage()
     let instructions = JSON.parse(fs.readFileSync(path.join(__dirname, '../../webpages', filename), 'utf8'))
     this.log('Running page "' + instructions.name + '"...')
     await asyncForEach(instructions.instructions, async instruction => {
@@ -187,6 +218,7 @@ class BrowseCommand extends Command {
    * @param {object} instruction the instructions, what to do in the browser
    */
   async runInstruction(instruction) {
+    await this.ensureActivePage()
     if (this.debug) {
       this.log('Running instruction ' + JSON.stringify(instruction))
     }
@@ -209,10 +241,12 @@ class BrowseCommand extends Command {
     await sandman.randomSleep(2500)
     // switch to new page if a new one was opened.
     // assuming no tab juggling happens (as no corresponding instruction yet)
-    let newPages = await this.browser.pages
+    let newPages = await this.browser.pages()
     if (pageCount < (newPages).length) {
       this.driver = newPages[newPages.length - 1]
     }
+
+    await this.ensureActivePage()
   }
 }
 

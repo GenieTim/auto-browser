@@ -24,7 +24,21 @@ class ClickInstruction {
    */
   async follow(instruction, driver, _) {
     if (instruction instanceof Object) {
-      return this.clickMultiple(instruction, driver)
+      const execute = () =>
+        instruction.multiple
+          ? this.clickMultiple(instruction, driver)
+          : this.clickOne(instruction.selector, driver)
+
+      if (instruction.optional) {
+        try {
+          return await execute()
+        } catch (error) {
+          this.logger.warn(`Optional click skipped (${instruction.selector}): ${error.message}`)
+          return
+        }
+      }
+
+      return execute()
     }
 
     return this.clickOne(instruction, driver)
@@ -44,7 +58,8 @@ class ClickInstruction {
    * @param {module.puppeteer.Browser} driver the page to click in
    */
   async clickMultiple(instruction, driver) {
-    let elements = await driver.$$(instruction.selector)
+    const selector = replaceVariables(instruction.selector)
+    let elements = await driver.$$(selector)
     switch (instruction.multiple) {
       case 'last':
         await elements[elements.length - 1].click()
@@ -70,18 +85,18 @@ class ClickInstruction {
     try {
       try {
         // prevent all possible tab juggling until there are appropriate instructions
-        await driver.evaluate((selector) => {
-          return new Promise((resolve, _) => {
+        await driver.evaluate((sel) => {
+          return new Promise((resolve) => {
             // eslint-disable-next-line no-undef
-            const target = document.querySelector(selector)
+            const target = document.querySelector(sel)
             if (target) {
               target.target = '_self'
               target.setAttribute('target', '_self')
             }
 
             resolve()
-          }, selector)
-        })
+          })
+        }, selector)
       } catch (error) {
         this.logger.warn(error)
       }
@@ -90,9 +105,9 @@ class ClickInstruction {
     } catch (error) {
       this.logger.warn('Click failed on ' + selector + ', using fall-back js click. Error: ' + error)
       // throws:
-      await driver.evaluate((selector) => {
+      await driver.evaluate((sel) => {
         // eslint-disable-next-line no-undef
-        return Promise.resolve(document.querySelector(selector).click()).catch(e)
+        return document.querySelector(sel).click()
       }, selector)
     }
   }
