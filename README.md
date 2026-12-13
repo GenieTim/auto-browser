@@ -67,6 +67,72 @@ auto-browser list
 }
 ```
 
+## Success Rule
+
+With `--confirmNext`, you are asked before the next page is opened. Add a
+`success` rule to a configuration to skip that question when the page succeeded:
+
+```json
+{
+  "name": "Daily Competition",
+  "success": "Danke für Ihre Teilnahme!",
+  "instructions": [{"goto": "https://example.com/advent"}]
+}
+```
+
+- A string matches visible text, ignoring case and extra whitespace, in any frame.
+- Use `{"selector": ".thank-you"}` to wait for a visible element instead, or give
+  both `text` and `selector` to require both in the same frame.
+- The rule is watched as long as the question is open: if the automation fails
+  and you finish the page by hand, the next one starts as soon as it matches.
+- Without a match, you confirm manually as before. An `end` instruction closes
+  the page, so the rule cannot match after it.
+
+## Quizzes
+
+The `quiz` instruction answers single-choice quizzes (one correct answer out of
+several) with the [Gemini Decisions API](https://aistudio.google.com/docs/decisions-api).
+It reads the question and answers from the page, asks Gemini and selects the
+chosen answer. It only clicks that answer: submit the form with a later
+instruction, or yourself. If the answer elements are buttons which submit right
+away, there is no chance to check the choice first.
+
+```json
+{"quiz": {"question": ".question", "answers": ".answers label", "optional": true}}
+```
+
+| Property | Description |
+| --- | --- |
+| `question` | Selector of the question text (required) |
+| `answers` | Selector matching every answer, e.g. the labels of the radio buttons (required) |
+| `media` | Selector of a video, audio, image or PDF element needed to answer; it is sent to Gemini |
+| `context` | Additional text to base the answer on |
+| `contextSelector` | Selector of page text to base the answer on |
+| `minConfidence` | Between 0 and 1; below it, no answer is selected (default 0) |
+| `optional` | Only warn on failure, so you can answer by hand (default false) |
+| `timeout` | Milliseconds to wait for question and answers (default 30000) |
+
+If the quiz is inside an iframe, switch into it with `{"frame": "iframe"}` first.
+The chosen answer can be wrong, so keep a `user-wait` before submitting if it
+matters.
+
+### Gemini API Key
+
+1. Sign in to [Google AI Studio](https://aistudio.google.com/apikey) with a Google account and create an API key.
+2. Set it as `GEMINI_API_KEY`, either for the current terminal:
+
+   ```bash
+   export GEMINI_API_KEY="your-key"
+   ```
+
+   or permanently, by adding that line to `~/.zshrc` (or `~/.bashrc`) and opening a new terminal.
+
+Keep the key out of configuration files and Git. The free tier is enough for
+daily quizzes, but Google may use what you send on it to improve its products
+(see [pricing](https://aistudio.google.com/docs/pricing)). The instruction sends
+the question, the answers and the configured context and media, none of your
+form data.
+
 ## Available Variables
 
 - `$today` - Current day of month (1-31)
@@ -77,7 +143,8 @@ auto-browser list
 
 ## Environment Variables
 
-Create a `.env` file for sensitive data:
+Sensitive data can be kept in a `.env` file. It is not loaded automatically, so
+load it before running (`set -a; source .env; set +a`):
 
 ```bash
 COMPETITION_EMAIL=your.email@example.com

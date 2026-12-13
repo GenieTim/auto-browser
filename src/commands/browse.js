@@ -1,4 +1,4 @@
-import {Command, Flags} from '@oclif/core'
+import {Args, Command, Flags} from '@oclif/core'
 import fs from 'fs'
 import path from 'path'
 import {glob} from 'glob'
@@ -7,6 +7,7 @@ import puppeteer from 'puppeteer'
 import sandman from '../utils/sandman.js'
 import executeFunctionByName from '../utils/execute-function-by-name.js'
 import instructions from '../instructions/index.js'
+import {parseSuccessRule, waitForSuccess} from '../utils/success-rule.js'
 import {confirm} from '@inquirer/prompts'
 
 import {URL} from 'url'
@@ -54,10 +55,7 @@ class BrowseCommand extends Command {
       await sandman.randomSleep(1000)
       // additional debug measure: let user decide to go on
       if (flags.confirmNext) {
-        let goOn = false
-        while (!goOn) {
-          goOn = await confirm({message: 'Ready to go to next page?'})
-        }
+        await this.confirmNextPage()
       }
     })
 
@@ -72,6 +70,36 @@ class BrowseCommand extends Command {
     } else {
       this.warn(`⚠️  Completed with ${this.errorCount} error(s)`)
       this.exit(2)
+    }
+  }
+
+  /**
+   * Wait until the user confirms or the page's success rule matches,
+   * whichever happens first. The rule is also watched while the prompt is open,
+   * so finishing a page manually in the browser moves on, too.
+   */
+  async confirmNextPage() {
+    const prompt = new AbortController()
+    const watcher = new AbortController()
+    if (this.successRule) {
+      // tabs left over from earlier pages might still show their success message
+      const getPages = async () => (await this.browser.pages()).filter(page => !this.previousTabs.has(page))
+      waitForSuccess(getPages, this.successRule, watcher.signal).then(success => success && prompt.abort())
+    }
+
+    try {
+      let goOn = false
+      while (!goOn) {
+        goOn = await confirm({message: 'Ready to go to next page?'}, {signal: prompt.signal})
+      }
+    } catch (error) {
+      if (!prompt.signal.aborted) {
+        throw error
+      }
+
+      this.log('✅ Success rule matched, moving on')
+    } finally {
+      watcher.abort()
     }
   }
 
@@ -95,6 +123,8 @@ class BrowseCommand extends Command {
         if (!Array.isArray(config.instructions) || config.instructions.length === 0) {
           throw new Error('Missing or empty "instructions" array')
         }
+
+        parseSuccessRule(config.success)
 
         // Validate each instruction
         config.instructions.forEach((instruction, index) => {
@@ -190,6 +220,7 @@ class BrowseCommand extends Command {
    * Don't know yet – restarting page is most stable.
    */
   async restart() {
+    this.instructionContext.frame = null
     if (this.driver && !this.driver.isClosed()) {
       await this.driver.close()
     }
@@ -203,9 +234,19 @@ class BrowseCommand extends Command {
    * @param {string} filename the name of the file with the instructions
    */
   async runPage(filename) {
+    this.instructionContext.frame = null
+    this.successRule = null
     await this.ensureActivePage()
     let instructions = JSON.parse(fs.readFileSync(path.join(__dirname, '../../webpages', filename), 'utf8'))
     this.log('Running page "' + instructions.name + '"...')
+    const successRule = parseSuccessRule(instructions.success)
+    if (successRule) {
+      // never let the previous page's success message count for this one
+      await this.driver.goto('about:blank')
+      this.previousTabs = new Set((await this.browser.pages()).filter(page => page !== this.driver))
+      this.successRule = successRule
+    }
+
     await asyncForEach(instructions.instructions, async instruction => {
       // no try-catch here to have a page fail if something does not work
       await this.runInstruction(instruction)
@@ -226,16 +267,21 @@ class BrowseCommand extends Command {
     let pageCount = (await this.browser.pages()).length
     let commands = Object.keys(instruction)
     await asyncForEach(commands, async command => {
+      if (command === 'goto') {
+        this.instructionContext.frame = null
+      }
+
+      const target = this.instructionContext.frame || this.driver
       if (Object.prototype.hasOwnProperty.call(instructions, command)) {
         let instructor = new instructions[command](this)
         // throws:
-        await instructor.follow(instruction[command], this.driver, this.instructionContext)
+        await instructor.follow(instruction[command], target, this.instructionContext)
       } else if (command === 'end') {
         await this.restart()
       } else {
         // instruction not found – delegate it to the driver :?
         // applies to click, goto, ... and some security dangerousities
-        await executeFunctionByName(command, this.driver, instruction[command])
+        await executeFunctionByName(command, target, instruction[command])
       }
     })
     await sandman.randomSleep(2500)
@@ -244,6 +290,7 @@ class BrowseCommand extends Command {
     let newPages = await this.browser.pages()
     if (pageCount < (newPages).length) {
       this.driver = newPages[newPages.length - 1]
+      this.instructionContext.frame = null
     }
 
     await this.ensureActivePage()
@@ -258,13 +305,14 @@ BrowseCommand.description = `Start browsing the configured page(s)
 BrowseCommand.strict = false
 
 // setup args
-BrowseCommand.args = [{
-  name: 'webpage',
-  required: false,
-  description: 'The page to browse',
-  hidden: false,
-  options: availablePages,
-}]
+BrowseCommand.args = {
+  webpage: Args.string({
+    required: false,
+    description: 'The page to browse',
+    hidden: false,
+    options: availablePages,
+  }),
+}
 
 BrowseCommand.flags = {
   version: Flags.version(),

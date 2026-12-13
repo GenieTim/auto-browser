@@ -265,11 +265,29 @@ class FillCleverlyInstruction {
             return false
           }
 
-          // Find the radio button with matching value in the same group
+          // Find the radio button with matching value or label in the same group
           const radios = document.querySelectorAll(`input[type="radio"][name="${radioName}"]`)
+          const normalizedTarget = String(targetValue).trim().toLowerCase()
+          const salutationAliases = {
+            herr: ['herr', 'mr', 'mr.', 'geniesser'],
+            frau: ['frau', 'mrs', 'mrs.', 'ms', 'ms.', 'ms./mrs.', 'geniesserin'],
+          }
+          const targetVariants = salutationAliases[normalizedTarget] || [normalizedTarget]
+
           for (const radio of radios) {
-            if (radio.value === targetValue) {
-              radio.click()
+            const val = (radio.value || '').trim().toLowerCase()
+            const labelEl =
+              radio.closest('label') ||
+              (radio.id ? document.querySelector(`label[for="${radio.id}"]`) : null)
+            const labelText = (labelEl?.textContent || '').trim().toLowerCase()
+
+            if (targetVariants.includes(val) || targetVariants.includes(labelText)) {
+              if (radio.offsetParent === null && labelEl) {
+                labelEl.click()
+              } else {
+                radio.click()
+              }
+
               return true
             }
           }
@@ -523,6 +541,26 @@ class FillCleverlyInstruction {
         if (input.getAttribute('data-label')) matchableText.push(input.getAttribute('data-label'))
         if (input.title) matchableText.push(input.title)
 
+        const autocomplete = (input.getAttribute('autocomplete') || '').trim().toLowerCase()
+        if (autocomplete && autocomplete !== 'on' && autocomplete !== 'off') {
+          matchableText.push(autocomplete)
+          const autocompleteAliases = {
+            'honorific-prefix': 'anrede salutation',
+            'given-name': 'firstname vorname',
+            'family-name': 'lastname nachname',
+            'postal-code': 'zip plz',
+            'address-level2': 'city ort stadt',
+            'street-address': 'street strasse',
+            'address-line1': 'street strasse',
+            tel: 'phone telefon',
+            country: 'country land',
+            bday: 'birthdate birthday geburtsdatum',
+          }
+          if (autocompleteAliases[autocomplete]) {
+            matchableText.push(autocompleteAliases[autocomplete])
+          }
+        }
+
         // For <select> elements, include placeholder/empty-value option text (e.g. "Anrede")
         if (input.tagName.toLowerCase() === 'select') {
           const options = Array.from(input.options || [])
@@ -551,12 +589,26 @@ class FillCleverlyInstruction {
           selector = `[name="${input.name}"]`
           fieldIdentifier = input.name
         } else {
-          // Fallback to a more complex selector
-          selector = `${input.tagName.toLowerCase()}[type="${type}"]`
-          if (input.className) {
-            selector += `.${input.className.split(' ')[0]}`
+          // Fallback to a unique parent-relative CSS path
+          const parts = []
+          let current = input
+          while (current && current.nodeType === 1 && current !== document.body) {
+            let part = current.tagName.toLowerCase()
+            if (current.id) {
+              parts.unshift(`#${CSS.escape(current.id)}`)
+              break
+            }
+            const parent = current.parentElement
+            if (parent) {
+              const siblings = Array.from(parent.children)
+              if (siblings.length > 1) {
+                part += `:nth-child(${siblings.indexOf(current) + 1})`
+              }
+            }
+            parts.unshift(part)
+            current = parent
           }
-          selector += `:nth-of-type(${index + 1})`
+          selector = parts.join(' > ')
           fieldIdentifier = selector
         }
 

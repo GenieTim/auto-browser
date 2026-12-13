@@ -83,22 +83,24 @@ class ClickInstruction {
   async clickOne(selector, driver) {
     selector = replaceVariables(selector)
     try {
-      try {
-        // prevent all possible tab juggling until there are appropriate instructions
-        await driver.evaluate((sel) => {
-          return new Promise((resolve) => {
-            // eslint-disable-next-line no-undef
-            const target = document.querySelector(sel)
-            if (target) {
-              target.target = '_self'
-              target.setAttribute('target', '_self')
-            }
+      if (!selector.includes('>>>')) {
+        try {
+          // prevent all possible tab juggling until there are appropriate instructions
+          await driver.evaluate((sel) => {
+            return new Promise((resolve) => {
+              // eslint-disable-next-line no-undef
+              const target = document.querySelector(sel)
+              if (target) {
+                target.target = '_self'
+                target.setAttribute('target', '_self')
+              }
 
-            resolve()
-          })
-        }, selector)
-      } catch (error) {
-        this.logger.warn(error)
+              resolve()
+            })
+          }, selector)
+        } catch (error) {
+          this.logger.warn(error)
+        }
       }
 
       await driver.click(selector)
