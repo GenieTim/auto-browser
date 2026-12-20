@@ -1,5 +1,6 @@
-import {select, confirm} from '@inquirer/prompts'
+import {select} from '@inquirer/prompts'
 import sandman from '../utils/sandman.js'
+import interrupts from '../utils/interrupt.js'
 /**
  * Wait for user to do something
  */
@@ -27,7 +28,7 @@ class UserWaitInstruction {
         timeout: 600_000, // 10 min
       })
     } else if (instruction.end === 'CI-Enter') {
-      await confirm({message: 'User input finished?'})
+      await interrupts.confirm({message: 'User input finished?'})
     } else {
       this.logger.warn('Unrecognized user input waiter. Waiting a generic minute...')
       await sandman.sleep(60_000)

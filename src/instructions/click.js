@@ -1,6 +1,7 @@
 import asyncForEach from '../utils/async-foreach.js'
 import {input} from '@inquirer/prompts'
 import replaceVariables from '../utils/replaceVariables.js'
+import {getCheckedState} from '../utils/checkbox.js'
 
 /**
  * The click selector in browser
@@ -27,7 +28,7 @@ class ClickInstruction {
       const execute = () =>
         instruction.multiple
           ? this.clickMultiple(instruction, driver)
-          : this.clickOne(instruction.selector, driver)
+          : this.clickOne(instruction.selector, driver, instruction)
 
       if (instruction.optional) {
         try {
@@ -62,16 +63,37 @@ class ClickInstruction {
     let elements = await driver.$$(selector)
     switch (instruction.multiple) {
       case 'last':
-        await elements[elements.length - 1].click()
+        await this.clickElement(elements[elements.length - 1], instruction)
         break
       case 'first':
-        await elements[0].click()
+        await this.clickElement(elements[0], instruction)
         break
       case 'all':
         await asyncForEach(elements, async (element) => {
-          await element.click()
+          await this.clickElement(element, instruction)
         })
     }
+  }
+
+  /**
+   * Click an element, unless this would untick a checkbox
+   *
+   * @param {module.puppeteer.ElementHandle} element the element to click
+   * @param {object} options {toggle} to also click checkboxes which are ticked already
+   */
+  async clickElement(element, options) {
+    if (!(await this.isAlreadyTicked(element, options))) {
+      await element.click()
+    }
+  }
+
+  /**
+   * @param {module.puppeteer.ElementHandle} element the element about to be clicked
+   * @param {object} options the click options
+   * @returns {Promise<boolean>} true if clicking would untick a checkbox
+   */
+  async isAlreadyTicked(element, {toggle}) {
+    return !toggle && (await element.evaluate(getCheckedState).catch(() => null)) === true
   }
 
   /**
@@ -79,9 +101,16 @@ class ClickInstruction {
    *
    * @param {string} selector the DOM selector
    * @param {module.puppeteer.Browser} driver the browser page to execute upon
+   * @param {object} [options] {toggle} to also click checkboxes which are ticked already
    */
-  async clickOne(selector, driver) {
+  async clickOne(selector, driver, options = {}) {
     selector = replaceVariables(selector)
+    const element = await driver.$(selector).catch(() => null)
+    if (element && (await this.isAlreadyTicked(element, options))) {
+      this.logger.log(`Checkbox already ticked, not clicking ${selector}`)
+      return
+    }
+
     try {
       if (!selector.includes('>>>')) {
         try {

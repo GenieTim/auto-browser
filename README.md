@@ -67,6 +67,13 @@ auto-browser list
 }
 ```
 
+## Skipping and Quitting
+
+While running several pages, press `Ctrl+C` once to skip the current page and
+continue with the next one. Press it twice within two seconds to quit the whole
+run. Skipped pages are listed at the end and do not count as errors. At the
+`--confirmNext` prompt, a single `Ctrl+C` means "go on".
+
 ## Success Rule
 
 With `--confirmNext`, you are asked before the next page is opened. Add a

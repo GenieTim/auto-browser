@@ -4,6 +4,7 @@ import path from 'path'
 import {input, confirm} from '@inquirer/prompts'
 import sandman from '../utils/sandman.js'
 import asyncForEach from '../utils/async-foreach.js'
+import {getCheckedState} from '../utils/checkbox.js'
 import {URL} from 'url'
 const __filename = new URL('', import.meta.url).pathname
 const __dirname = new URL('.', import.meta.url).pathname
@@ -193,10 +194,25 @@ class FillCleverlyInstruction {
     }, selector)
 
     if (isSelect) {
-      // Try to find option by text content and select by value
-      const result = await driver.evaluate((sel, text) => {
+      let valueToSelect = value
+      if (this.parseBirthdate(value)) {
+        const fieldContext = await driver.evaluate(sel => {
+          const el = document.querySelector(sel)
+          if (!el) return ''
+          return [el.id, el.name, el.placeholder, el.getAttribute('aria-label')]
+            .filter(Boolean)
+            .join(' ')
+        }, selector)
+        valueToSelect = this.getValueToFill(selector, value, fieldContext)
+      }
+
+      // Try to find option by text, value, numeric equivalence, or month name/number
+      const result = await driver.evaluate((sel, rawText) => {
         const selectEl = document.querySelector(sel)
         if (!selectEl) return { success: false, options: [] }
+
+        const target = String(rawText ?? '').trim()
+        const lowerTarget = target.toLowerCase()
 
         // Collect all options for debugging
         const options = Array.from(selectEl.options).map(opt => ({
@@ -204,28 +220,99 @@ class FillCleverlyInstruction {
           value: opt.value
         }))
 
-        // First try exact match
-        for (const option of selectEl.options) {
-          if (option.text.trim() === text) {
-            selectEl.value = option.value
-            // Trigger change event
-            selectEl.dispatchEvent(new Event('change', { bubbles: true }))
-            return { success: true, matched: option.text.trim(), method: 'exact', options }
+        const enabledOptions = Array.from(selectEl.options).filter(opt => !opt.disabled)
+
+        const selectOption = (option, method) => {
+          option.selected = true
+          selectEl.value = option.value
+          selectEl.dispatchEvent(new Event('input', { bubbles: true }))
+          selectEl.dispatchEvent(new Event('change', { bubbles: true }))
+          return { success: true, matched: option.text.trim(), method, options }
+        }
+
+        // 1. Exact text match (case-sensitive, then case-insensitive)
+        const exactText = enabledOptions.find(opt => opt.text.trim() === target)
+        if (exactText) return selectOption(exactText, 'exact')
+
+        const exactTextCi = enabledOptions.find(opt => opt.text.trim().toLowerCase() === lowerTarget)
+        if (exactTextCi) return selectOption(exactTextCi, 'exact-ci')
+
+        // 2. Exact value match (case-sensitive, then case-insensitive)
+        if (target !== '') {
+          const exactValue = enabledOptions.find(opt => opt.value.trim() === target)
+          if (exactValue) return selectOption(exactValue, 'exact-value')
+
+          const exactValueCi = enabledOptions.find(opt => opt.value.trim().toLowerCase() === lowerTarget)
+          if (exactValueCi) return selectOption(exactValueCi, 'exact-value-ci')
+        }
+
+        // 3. Numeric equivalence (handles zero-padded vs unpadded, e.g. "2" <-> "02")
+        const isNumericTarget = /^\d+$/.test(target)
+        if (isNumericTarget) {
+          const targetNum = Number(target)
+          const numericMatch = enabledOptions.find(opt => {
+            const t = opt.text.trim()
+            const v = opt.value.trim()
+            return (
+              (/^\d+$/.test(t) && Number(t) === targetNum) ||
+              (/^\d+$/.test(v) && Number(v) === targetNum)
+            )
+          })
+          if (numericMatch) return selectOption(numericMatch, 'numeric')
+        }
+
+        // 4. Month name <-> month number equivalence (English & German)
+        const monthAliases = {
+          1: ['january', 'januar', 'jan'],
+          2: ['february', 'februar', 'feb'],
+          3: ['march', 'märz', 'maerz', 'mar', 'mrz'],
+          4: ['april', 'apr'],
+          5: ['may', 'mai'],
+          6: ['june', 'juni', 'jun'],
+          7: ['july', 'juli', 'jul'],
+          8: ['august', 'aug'],
+          9: ['september', 'sep', 'sept'],
+          10: ['october', 'oktober', 'oct', 'okt'],
+          11: ['november', 'nov'],
+          12: ['december', 'dezember', 'dec', 'dez'],
+        }
+
+        let targetMonthNum = null
+        if (isNumericTarget) {
+          const n = Number(target)
+          if (n >= 1 && n <= 12) targetMonthNum = n
+        } else {
+          for (const [num, aliases] of Object.entries(monthAliases)) {
+            if (aliases.includes(lowerTarget)) {
+              targetMonthNum = Number(num)
+              break
+            }
           }
         }
 
-        // Then try case-insensitive partial match
-        const lowerText = text.toLowerCase()
-        for (const option of selectEl.options) {
-          if (option.text.toLowerCase().includes(lowerText)) {
-            selectEl.value = option.value
-            selectEl.dispatchEvent(new Event('change', { bubbles: true }))
-            return { success: true, matched: option.text.trim(), method: 'partial', options }
-          }
+        if (targetMonthNum !== null) {
+          const aliases = monthAliases[targetMonthNum]
+          const monthMatch = enabledOptions.find(opt => {
+            const t = opt.text.trim().toLowerCase()
+            const v = opt.value.trim().toLowerCase()
+            return (
+              (/^\d+$/.test(t) && Number(t) === targetMonthNum) ||
+              (/^\d+$/.test(v) && Number(v) === targetMonthNum) ||
+              aliases.includes(t) ||
+              aliases.includes(v)
+            )
+          })
+          if (monthMatch) return selectOption(monthMatch, 'month')
+        }
+
+        // 5. Case-insensitive partial text match (skip for pure numbers to avoid "2" matching "12"/"20")
+        if (!isNumericTarget && lowerTarget !== '') {
+          const partialMatch = enabledOptions.find(opt => opt.text.toLowerCase().includes(lowerTarget))
+          if (partialMatch) return selectOption(partialMatch, 'partial')
         }
 
         return { success: false, options }
-      }, selector, value)
+      }, selector, valueToSelect)
 
       if (result.success) {
         this.logger.log(`      💡 Selected "${result.matched}" via ${result.method} match`)
@@ -299,10 +386,17 @@ class FillCleverlyInstruction {
         } else {
           this.logger.log(`      ✓ Selected radio button with value "${value}"`)
         }
+      } else if (fieldType === 'checkbox' && !this.isBooleanLike(value)) {
+        // e.g. an email rule matching a checkbox by name: leave it as it is
+        this.logger.log(`      ⏭️  Not touching checkbox, "${value}" is not a yes/no value`)
       } else if (fieldType === 'checkbox') {
         // Handle checkboxes (including custom checkboxes with hidden inputs)
         const shouldBeChecked = this.isTruthy(value)
-        const checkboxResult = await driver.evaluate((selector, shouldBeChecked) => {
+        const element = await driver.$(selector)
+        const isChecked = element && (await element.evaluate(getCheckedState))
+        const checkboxResult = isChecked === shouldBeChecked
+          ? {success: true, method: 'already in desired state'}
+          : await driver.evaluate((selector, shouldBeChecked) => {
           // eslint-disable-next-line no-undef
           const element = document.querySelector(selector)
           if (!element) return { success: false, reason: 'element not found' }
@@ -538,6 +632,13 @@ class FillCleverlyInstruction {
         if (input.className) matchableText.push(input.className)
         if (input.placeholder) matchableText.push(input.placeholder)
         if (input.getAttribute('aria-label')) matchableText.push(input.getAttribute('aria-label'))
+        const labelledBy = input.getAttribute('aria-labelledby')
+        if (labelledBy) {
+          for (const labelId of labelledBy.split(/\s+/)) {
+            const labelEl = labelId ? document.getElementById(labelId) : null
+            if (labelEl?.textContent) matchableText.push(labelEl.textContent.trim())
+          }
+        }
         if (input.getAttribute('data-label')) matchableText.push(input.getAttribute('data-label'))
         if (input.title) matchableText.push(input.title)
 

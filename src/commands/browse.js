@@ -8,7 +8,7 @@ import sandman from '../utils/sandman.js'
 import executeFunctionByName from '../utils/execute-function-by-name.js'
 import instructions from '../instructions/index.js'
 import {parseSuccessRule, waitForSuccess} from '../utils/success-rule.js'
-import {confirm} from '@inquirer/prompts'
+import interrupts, {PageSkipped} from '../utils/interrupt.js'
 
 import {URL} from 'url'
 const __filename = new URL('', import.meta.url).pathname
@@ -43,13 +43,33 @@ class BrowseCommand extends Command {
     await this.initializeBrowser()
     await sandman.sleep(5000)
     this.errorCount = 0
+    this.skippedPages = []
+    this.pendingPages = [...files]
+    // Ctrl+C: skip the running page, twice in a row: quit
+    interrupts.install({
+      log: message => this.log(message),
+      onQuit: () => this.quit(),
+      onForceQuit: () => {
+        this.browser?.process()?.kill()
+        process.exit(130)
+      },
+    })
     await asyncForEach(files, async page => {
+      const signal = interrupts.startPage()
       try {
-        await this.runPage(page)
+        await interrupts.race(signal, this.runPage(page, signal))
       } catch (error) {
-        this.errorCount++
-        // catch errors top-level to cancel pages on error
-        this.warn('Failed to process page: ' + page + '. Error: ' + error)
+        if (error instanceof PageSkipped) {
+          this.skippedPages.push(page)
+          await this.recoverAfterSkip()
+        } else {
+          this.errorCount++
+          // catch errors top-level to cancel pages on error
+          this.warn('Failed to process page: ' + page + '. Error: ' + error)
+        }
+      } finally {
+        interrupts.endPage()
+        this.pendingPages.shift()
       }
 
       await sandman.randomSleep(1000)
@@ -59,11 +79,16 @@ class BrowseCommand extends Command {
       }
     })
 
+    interrupts.uninstall()
     if (this.driver && !this.driver.isClosed()) {
       await this.driver.close()
     }
 
     await this.browser.close()
+    if (this.skippedPages.length > 0) {
+      this.log(`⏭  Skipped ${this.skippedPages.length} page(s): ${this.skippedPages.join(', ')}`)
+    }
+
     if (this.errorCount <= 0) {
       this.log('✅ All pages processed successfully!')
       this.exit()
@@ -74,6 +99,33 @@ class BrowseCommand extends Command {
   }
 
   /**
+   * Quit everything after Ctrl+C was pressed twice in a row
+   */
+  async quit() {
+    this.log(`Not run: ${this.pendingPages.join(', ') || 'none'}`)
+    if (this.skippedPages.length > 0) {
+      this.log(`Skipped: ${this.skippedPages.join(', ')}`)
+    }
+
+    // closing might hang while the page is busy: give it a few seconds
+    await Promise.race([this.browser.close().catch(() => {}), sandman.sleep(5000)])
+    this.browser.process()?.kill()
+    process.exit(130)
+  }
+
+  /**
+   * Get into a clean state for the next page after the previous one was skipped:
+   * close all its tabs (including popups) and open a fresh one.
+   */
+  async recoverAfterSkip() {
+    this.instructionContext.frame = null
+    this.successRule = null
+    const oldPages = await this.browser.pages()
+    await this.openNewPage()
+    await Promise.all(oldPages.map(page => page.close().catch(() => {})))
+  }
+
+  /**
    * Wait until the user confirms or the page's success rule matches,
    * whichever happens first. The rule is also watched while the prompt is open,
    * so finishing a page manually in the browser moves on, too.
@@ -81,6 +133,8 @@ class BrowseCommand extends Command {
   async confirmNextPage() {
     const prompt = new AbortController()
     const watcher = new AbortController()
+    // Ctrl+C at this prompt means "go on", twice in a row means "quit"
+    interrupts.startPage()
     if (this.successRule) {
       // tabs left over from earlier pages might still show their success message
       const getPages = async () => (await this.browser.pages()).filter(page => !this.previousTabs.has(page))
@@ -90,16 +144,19 @@ class BrowseCommand extends Command {
     try {
       let goOn = false
       while (!goOn) {
-        goOn = await confirm({message: 'Ready to go to next page?'}, {signal: prompt.signal})
+        goOn = await interrupts.confirm({message: 'Ready to go to next page?'}, prompt.signal)
       }
     } catch (error) {
-      if (!prompt.signal.aborted) {
+      if (error instanceof PageSkipped) {
+        this.log('⏭  Moving on')
+      } else if (prompt.signal.aborted) {
+        this.log('✅ Success rule matched, moving on')
+      } else {
         throw error
       }
-
-      this.log('✅ Success rule matched, moving on')
     } finally {
       watcher.abort()
+      interrupts.endPage()
     }
   }
 
@@ -161,6 +218,8 @@ class BrowseCommand extends Command {
     let options = {
       headless: !this.debug,
       userDataDir: './user_data',
+      // Ctrl+C is handled by us (skip page / quit), not by killing the browser
+      handleSIGINT: false,
       protocolTimeout: 180000, // 3 minutes (default is 30 seconds)
     }
 
@@ -232,8 +291,9 @@ class BrowseCommand extends Command {
    * Read a file/webpage config to process & execute the corresponding issues
    *
    * @param {string} filename the name of the file with the instructions
+   * @param {AbortSignal} [signal] aborts when the user skips this page
    */
-  async runPage(filename) {
+  async runPage(filename, signal) {
     this.instructionContext.frame = null
     this.successRule = null
     await this.ensureActivePage()
@@ -244,12 +304,14 @@ class BrowseCommand extends Command {
       // never let the previous page's success message count for this one
       await this.driver.goto('about:blank')
       this.previousTabs = new Set((await this.browser.pages()).filter(page => page !== this.driver))
+      signal?.throwIfAborted()
       this.successRule = successRule
     }
 
     await asyncForEach(instructions.instructions, async instruction => {
       // no try-catch here to have a page fail if something does not work
-      await this.runInstruction(instruction)
+      signal?.throwIfAborted()
+      await this.runInstruction(instruction, signal)
     })
   }
 
@@ -257,8 +319,10 @@ class BrowseCommand extends Command {
    * Run one command/instruction
    *
    * @param {object} instruction the instructions, what to do in the browser
+   * @param {AbortSignal} [signal] aborts when the user skips the page. A skipped page
+   *   keeps running in the background until its current step ends, so it must stop touching the shared browser state
    */
-  async runInstruction(instruction) {
+  async runInstruction(instruction, signal) {
     await this.ensureActivePage()
     if (this.debug) {
       this.log('Running instruction ' + JSON.stringify(instruction))
@@ -267,6 +331,7 @@ class BrowseCommand extends Command {
     let pageCount = (await this.browser.pages()).length
     let commands = Object.keys(instruction)
     await asyncForEach(commands, async command => {
+      signal?.throwIfAborted()
       if (command === 'goto') {
         this.instructionContext.frame = null
       }
@@ -284,7 +349,9 @@ class BrowseCommand extends Command {
         await executeFunctionByName(command, target, instruction[command])
       }
     })
+    signal?.throwIfAborted()
     await sandman.randomSleep(2500)
+    signal?.throwIfAborted()
     // switch to new page if a new one was opened.
     // assuming no tab juggling happens (as no corresponding instruction yet)
     let newPages = await this.browser.pages()
