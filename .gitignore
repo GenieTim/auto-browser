@@ -52,6 +52,8 @@ yarn-debug.log*
 yarn-error.log*
 webpages/*.json
 webpages/archived/*.json
+webpages/tmp/
+webpages.zip
 
 user_data
 global-fields.json

@@ -1,0 +1,119 @@
+[
+  {
+    "selectors": [
+      "anrede",
+      "Anrede",
+      "salutation",
+      "titleCode",
+      "customer_salutation[select]"
+    ],
+    "text": "Herr"
+  },
+  {
+    "selectors": [
+      "firstname",
+      "firstName",
+      "Vorname",
+      "vorname",
+      "first-name",
+      "vor-name",
+      "FNAME",
+      "customer_firstname"
+    ],
+    "text": "John"
+  },
+  {
+    "selectors": [
+      "lastname",
+      "lastName",
+      "nachname",
+      "Nachname",
+      "last-name",
+      "nach-name",
+      "customer_name",
+      "LNAME",
+      "customer_lastname"
+    ],
+    "text": "Doe"
+  },
+  {
+    "selectors": [
+      "email",
+      "Email",
+      "e-mail",
+      "mail",
+      "EMAIL",
+      "customer_email",
+      "emailAddress"
+    ],
+    "text": "john.doe@example.com"
+  },
+  {
+    "selectors": [
+      "phone",
+      "Phone",
+      "telefon",
+      "Telefon",
+      "tel",
+      "telephone",
+      "phoneNumber",
+      "customer_phone"
+    ],
+    "text": "+41 12 345 67 89"
+  },
+  {
+    "selectors": [
+      "street",
+      "strasse",
+      "Strasse",
+      "address",
+      "addressLine1",
+      "customer_street"
+    ],
+    "text": "Musterstrasse 123"
+  },
+  {
+    "selectors": [
+      "zip",
+      "plz",
+      "PLZ",
+      "zipCode",
+      "postalCode",
+      "postleitzahl",
+      "customer_zip"
+    ],
+    "text": "8000"
+  },
+  {
+    "selectors": [
+      "city",
+      "City",
+      "stadt",
+      "Stadt",
+      "ort",
+      "Ort",
+      "customer_city"
+    ],
+    "text": "Zurich"
+  },
+  {
+    "selectors": [
+      "country",
+      "Country",
+      "land",
+      "Land",
+      "customer_country"
+    ],
+    "text": "Switzerland"
+  },
+  {
+    "selectors": [
+      "birthdate",
+      "birthday",
+      "geburtsdatum",
+      "dateOfBirth",
+      "dob"
+    ],
+    "text": "01.01.1990"
+  }
+]
