@@ -1,7 +1,6 @@
 import {Args, Command, Flags} from '@oclif/core'
 import fs from 'fs'
 import path from 'path'
-import {glob} from 'glob'
 import asyncForEach from '../utils/async-foreach.js'
 import puppeteer from 'puppeteer'
 import sandman from '../utils/sandman.js'
@@ -9,27 +8,26 @@ import executeFunctionByName from '../utils/execute-function-by-name.js'
 import instructions from '../instructions/index.js'
 import {parseSuccessRule, waitForSuccess} from '../utils/success-rule.js'
 import interrupts, {PageSkipped} from '../utils/interrupt.js'
-
-import {URL} from 'url'
-const __filename = new URL('', import.meta.url).pathname
-const __dirname = new URL('.', import.meta.url).pathname
-// find all available pages
-const sourceDir = path.join(__dirname, '../../webpages')
-let availableFiles = glob.sync(path.join(sourceDir, '*.json'), {
-  nodir: true,
-})
-let availablePages = []
-for (const file of availableFiles) {
-  availablePages.push(path.basename(file))
-}
+import {getWebpagesDir, listWebpageFiles, migrateLegacyConfigs} from '../utils/config-paths.js'
 
 class BrowseCommand extends Command {
   async run() {
     const {argv, flags} = await this.parse(BrowseCommand)
+    this.webpagesDir = getWebpagesDir(this.config)
+    migrateLegacyConfigs(this.config, {
+      log: message => this.log(message),
+      warn: message => this.warn(message),
+    })
+    const availablePages = listWebpageFiles(this.webpagesDir)
     this.debug = flags.debug
     this.dryRun = flags.dryRun
 
     let files = argv
+    for (const file of files) {
+      if (!availablePages.includes(file)) {
+        this.error(`Unknown webpage config "${file}". Run "auto-browser list" to see available configurations.`)
+      }
+    }
     if (files.length === 0) {
       files = availablePages
     }
@@ -171,7 +169,7 @@ class BrowseCommand extends Command {
 
     await asyncForEach(files, async filename => {
       try {
-        const config = JSON.parse(fs.readFileSync(path.join(__dirname, '../../webpages', filename), 'utf8'))
+        const config = JSON.parse(fs.readFileSync(path.join(this.webpagesDir, filename), 'utf8'))
 
         if (!config.name) {
           throw new Error('Missing "name" field')
@@ -297,7 +295,7 @@ class BrowseCommand extends Command {
     this.instructionContext.frame = null
     this.successRule = null
     await this.ensureActivePage()
-    let instructions = JSON.parse(fs.readFileSync(path.join(__dirname, '../../webpages', filename), 'utf8'))
+    let instructions = JSON.parse(fs.readFileSync(path.join(this.webpagesDir, filename), 'utf8'))
     this.log('Running page "' + instructions.name + '"...')
     const successRule = parseSuccessRule(instructions.success)
     if (successRule) {
@@ -377,7 +375,6 @@ BrowseCommand.args = {
     required: false,
     description: 'The page to browse',
     hidden: false,
-    options: availablePages,
   }),
 }
 

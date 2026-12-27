@@ -1,13 +1,10 @@
 
 import fs from 'fs'
-import path from 'path'
 import {input, confirm} from '@inquirer/prompts'
 import sandman from '../utils/sandman.js'
 import asyncForEach from '../utils/async-foreach.js'
 import {getCheckedState} from '../utils/checkbox.js'
-import {URL} from 'url'
-const __filename = new URL('', import.meta.url).pathname
-const __dirname = new URL('.', import.meta.url).pathname
+import {getGlobalFieldsFile} from '../utils/config-paths.js'
 
 /**
  * Fill form fields based on
@@ -16,13 +13,13 @@ class FillCleverlyInstruction {
   /**
    * Instantiate this class
    *
-   * @param {Object} logger an instance of a class with methods: log, warn, error
+   * @param {Object} logger an instance of a class with methods: log, warn, error and an oclif config
    */
   constructor(logger) {
     this.logger = logger
     this.globalFields = []
-    this.globalFieldsFile = path.join(__dirname, '../../global-fields.json')
-    if (fs.existsSync(this.globalFieldsFile)) {
+    this.globalFieldsFile = logger?.config?.configDir ? getGlobalFieldsFile(logger.config) : null
+    if (this.globalFieldsFile && fs.existsSync(this.globalFieldsFile)) {
       this.globalFields = JSON.parse(
         fs.readFileSync(this.globalFieldsFile, 'utf8'),
       )
@@ -45,6 +42,9 @@ class FillCleverlyInstruction {
    * Create this instruction by requesting data from the user via CI
    */
   async createInteractively() {
+    if (!this.globalFieldsFile) {
+      throw new Error('Cannot save global fields without an oclif config directory')
+    }
     let addNew = await confirm({message: 'Add another field to the global config?'})
     while (addNew) {
       let selector = await input({message: "What is the field's selector?"})

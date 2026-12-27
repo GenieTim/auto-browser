@@ -52,6 +52,22 @@ auto-browser browse --dryRun
 auto-browser list
 ```
 
+## Configuration Location
+
+Your configurations live in oclif's user config directory (`this.config.configDir`),
+**outside** the installed npm package, so updating `auto-browser` never overwrites them:
+
+| File | Purpose |
+| --- | --- |
+| `<configDir>/webpages/*.json` | Webpage configurations created by `generate` and run by `browse` |
+| `<configDir>/global-fields.json` | Reusable form field values used by `cleverfill` (see [`global-fields.example.json`](global-fields.example.json)) |
+
+On Linux the default is `~/.config/auto-browser` (override with `XDG_CONFIG_HOME`); other
+platforms use oclif's respective user config directory. On the first run after upgrading,
+existing files from the old package-local `webpages/` and `global-fields.json` are copied
+into `<configDir>` automatically. Existing files there are never overwritten and the
+originals are kept.
+
 ## Configuration Example
 
 ```json

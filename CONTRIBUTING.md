@@ -16,9 +16,16 @@ Thank you for your interest in contributing to auto-browser! This document provi
    ```
 4. **Set up your environment**:
    ```bash
-   cp global-fields.example.json global-fields.json
+   # Configurations live in oclif's user config directory (this.config.configDir),
+   # e.g. ~/.config/auto-browser on Linux (override with XDG_CONFIG_HOME)
+   mkdir -p ~/.config/auto-browser/webpages
+   cp global-fields.example.json ~/.config/auto-browser/global-fields.json
    # Edit global-fields.json with your test data
    ```
+   Webpage configurations belong in `~/.config/auto-browser/webpages/` (or `<configDir>/webpages/`).
+   Never write user configurations relative to `__dirname` inside the package: npm installs
+   and upgrades would overwrite them. Existing package-local files are migrated automatically
+   on the first run.
    If you use `$env{...}` variables or the `quiz` instruction (`GEMINI_API_KEY`), export them in your shell or configure a local `.env` file.
 
 ## Development Workflow
@@ -37,6 +44,9 @@ auto-browser browse --debug
 ### Testing Your Changes
 
 ```bash
+# Run unit tests and lint
+npm test
+
 # Validate configurations
 auto-browser browse --dryRun
 
