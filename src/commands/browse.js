@@ -9,34 +9,28 @@ import executeFunctionByName from '../utils/execute-function-by-name.js'
 import instructions from '../instructions/index.js'
 import {parseSuccessRule, waitForSuccess} from '../utils/success-rule.js'
 import interrupts, {PageSkipped} from '../utils/interrupt.js'
-
-import {URL} from 'url'
-const __filename = new URL('', import.meta.url).pathname
-const __dirname = new URL('.', import.meta.url).pathname
-// find all available pages
-const sourceDir = path.join(__dirname, '../../webpages')
-let availableFiles = glob.sync(path.join(sourceDir, '*.json'), {
-  nodir: true,
-})
-let availablePages = []
-for (const file of availableFiles) {
-  availablePages.push(path.basename(file))
-}
+import {getWebpagesDir} from '../utils/config-paths.js'
 
 class BrowseCommand extends Command {
   async run() {
     const {argv, flags} = await this.parse(BrowseCommand)
     this.debug = flags.debug
     this.dryRun = flags.dryRun
+    this.webpagesDir = getWebpagesDir(this.config.configDir)
 
     let files = argv
     if (files.length === 0) {
-      files = availablePages
+      files = this.getAvailablePages()
     }
 
     if (this.dryRun) {
       this.log('🔍 DRY RUN MODE - Validating configurations without executing...')
       return this.validateConfigurations(files)
+    }
+
+    if (files.length === 0) {
+      this.log(`No webpage configurations found in ${this.webpagesDir}. Run "auto-browser generate" to create one.`)
+      return
     }
 
     this.instructionContext = {}
@@ -96,6 +90,18 @@ class BrowseCommand extends Command {
       this.warn(`⚠️  Completed with ${this.errorCount} error(s)`)
       this.exit(2)
     }
+  }
+
+  /**
+   * Find all webpage configurations in the user's config directory.
+   *
+   * @returns {string[]} basenames of the available configuration files
+   */
+  getAvailablePages() {
+    return glob.sync('*.json', {
+      cwd: this.webpagesDir,
+      nodir: true,
+    })
   }
 
   /**
@@ -171,7 +177,7 @@ class BrowseCommand extends Command {
 
     await asyncForEach(files, async filename => {
       try {
-        const config = JSON.parse(fs.readFileSync(path.join(__dirname, '../../webpages', filename), 'utf8'))
+        const config = JSON.parse(fs.readFileSync(path.join(this.webpagesDir, filename), 'utf8'))
 
         if (!config.name) {
           throw new Error('Missing "name" field')
@@ -297,7 +303,7 @@ class BrowseCommand extends Command {
     this.instructionContext.frame = null
     this.successRule = null
     await this.ensureActivePage()
-    let instructions = JSON.parse(fs.readFileSync(path.join(__dirname, '../../webpages', filename), 'utf8'))
+    let instructions = JSON.parse(fs.readFileSync(path.join(this.webpagesDir, filename), 'utf8'))
     this.log('Running page "' + instructions.name + '"...')
     const successRule = parseSuccessRule(instructions.success)
     if (successRule) {
@@ -338,7 +344,7 @@ class BrowseCommand extends Command {
 
       const target = this.instructionContext.frame || this.driver
       if (Object.prototype.hasOwnProperty.call(instructions, command)) {
-        let instructor = new instructions[command](this)
+        let instructor = new instructions[command](this, this.config.configDir)
         // throws:
         await instructor.follow(instruction[command], target, this.instructionContext)
       } else if (command === 'end') {
@@ -377,7 +383,6 @@ BrowseCommand.args = {
     required: false,
     description: 'The page to browse',
     hidden: false,
-    options: availablePages,
   }),
 }
 
