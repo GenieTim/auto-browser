@@ -1,8 +1,7 @@
 #!/usr/bin/env node
 
-import {URL} from 'url'
-const __filename = new URL('', import.meta.url).pathname
-const __dirname = new URL('.', import.meta.url).pathname
+import {fileURLToPath} from 'url'
+const __dirname = fileURLToPath(new URL('.', import.meta.url))
 
 // eslint-disable-next-line node/shebang, unicorn/prefer-top-level-await
 ;(async () => {
