@@ -5,9 +5,7 @@ import path from 'path'
 import extractHostname from '../utils/extract-hostname.js'
 import instructions from '../instructions/index.js'
 import crypto from 'crypto'
-import {URL} from 'url'
-const __filename = new URL('', import.meta.url).pathname
-const __dirname = new URL('.', import.meta.url).pathname
+import {getWebpagesDir} from '../utils/config-paths.js'
 
 class GenerateCommand extends Command {
   async run() {
@@ -53,23 +51,36 @@ class GenerateCommand extends Command {
     //   end: 'end',
     // })
 
-    let target = path.join(__dirname, '../../webpages', extractHostname(url) + '.json')
+    const target = this.saveConfiguration(site)
+    if (flags.debug) {
+      this.log(`Wrote file ${target}`)
+    }
+  }
+
+  /**
+   * Write a generated configuration to the user's webpages directory.
+   *
+   * @param {object} site the generated webpage configuration
+   * @returns {string} the path of the written configuration file
+   */
+  saveConfiguration(site) {
+    const webpagesDir = getWebpagesDir(this.config.configDir)
+    const baseName = extractHostname(site.instructions[0].goto)
+    let target = path.join(webpagesDir, baseName + '.json')
     // just to be sure not to end in an endless loop in worst case
     // I hope there will never even a second attempt be necessary
     let attempts = 0
     while (fs.existsSync(target) && attempts < 10) {
       target = path.join(
-        __dirname,
-        '../../webpages',
-        extractHostname(url) + '-' + crypto.randomBytes(10).toString('hex') + '.json',
+        webpagesDir,
+        baseName + '-' + crypto.randomBytes(10).toString('hex') + '.json',
       )
       attempts += 1
     }
 
+    fs.mkdirSync(webpagesDir, {recursive: true})
     fs.writeFileSync(target, JSON.stringify(site), 'utf8')
-    if (flags.debug) {
-      this.log(`Wrote file ${target}`)
-    }
+    return target
   }
 
   /**
@@ -84,7 +95,7 @@ class GenerateCommand extends Command {
     })
     let instruction = {}
     if (Object.prototype.hasOwnProperty.call(instructions, instructionChoice)) {
-      let instructor = new instructions[instructionChoice]()
+      let instructor = new instructions[instructionChoice](this, this.config.configDir)
       instruction = {}
       instruction[instructionChoice] = await instructor.createInteractively()
     } else {
