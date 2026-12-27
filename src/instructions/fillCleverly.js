@@ -5,9 +5,7 @@ import {input, confirm} from '@inquirer/prompts'
 import sandman from '../utils/sandman.js'
 import asyncForEach from '../utils/async-foreach.js'
 import {getCheckedState} from '../utils/checkbox.js'
-import {URL} from 'url'
-const __filename = new URL('', import.meta.url).pathname
-const __dirname = new URL('.', import.meta.url).pathname
+import {getGlobalFieldsFile} from '../utils/config-paths.js'
 
 /**
  * Fill form fields based on
@@ -17,11 +15,12 @@ class FillCleverlyInstruction {
    * Instantiate this class
    *
    * @param {Object} logger an instance of a class with methods: log, warn, error
+   * @param {string} configDir the per-user configuration directory provided by oclif
    */
-  constructor(logger) {
+  constructor(logger, configDir) {
     this.logger = logger
     this.globalFields = []
-    this.globalFieldsFile = path.join(__dirname, '../../global-fields.json')
+    this.globalFieldsFile = getGlobalFieldsFile(configDir)
     if (fs.existsSync(this.globalFieldsFile)) {
       this.globalFields = JSON.parse(
         fs.readFileSync(this.globalFieldsFile, 'utf8'),
@@ -55,10 +54,18 @@ class FillCleverlyInstruction {
       }
       this.globalFields.push(field)
       addNew = await confirm({message: 'Add another field to the global config?'})
-      fs.writeFileSync(this.globalFieldsFile, JSON.stringify(this.globalFields))
+      this.saveGlobalFields()
     }
 
     return []
+  }
+
+  /**
+   * Persist the global fields in the user's config directory.
+   */
+  saveGlobalFields() {
+    fs.mkdirSync(path.dirname(this.globalFieldsFile), {recursive: true})
+    fs.writeFileSync(this.globalFieldsFile, JSON.stringify(this.globalFields))
   }
 
   /**
