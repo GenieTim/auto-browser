@@ -1,17 +1,22 @@
-import {Command, ux, Flags} from '@oclif/core'
+import {Command, Flags} from '@oclif/core'
 import fs from 'fs'
 import path from 'path'
-import { json } from 'stream/consumers'
-import {URL} from 'url'
-const __filename = new URL('', import.meta.url).pathname
-const __dirname = new URL('.', import.meta.url).pathname
+import {getWebpagesDir} from '../utils/config-paths.js'
 
 class ListCommand extends Command {
   async run() {
     const {flags} =await  this.parse(ListCommand)
     let localAvailablePages = []
-    for (const file of fs.readdirSync(path.join(__dirname, '../../webpages'))) {
-      let filePath = path.join(__dirname, '../../webpages', file)
+    const webpagesDir = getWebpagesDir(this.config.configDir)
+    let files = []
+    try {
+      files = fs.readdirSync(webpagesDir)
+    } catch (error) {
+      if (error.code !== 'ENOENT') throw error
+    }
+
+    for (const file of files) {
+      let filePath = path.join(webpagesDir, file)
       // Skip directories
       if (fs.statSync(filePath).isDirectory()) {
         continue
