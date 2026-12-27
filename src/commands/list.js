@@ -1,21 +1,16 @@
-import {Command, ux, Flags} from '@oclif/core'
+import {Command, Flags} from '@oclif/core'
 import fs from 'fs'
 import path from 'path'
-import { json } from 'stream/consumers'
-import {URL} from 'url'
-const __filename = new URL('', import.meta.url).pathname
-const __dirname = new URL('.', import.meta.url).pathname
+import {getWebpagesDir, listWebpageFiles, migrateLegacyConfigs} from '../utils/config-paths.js'
 
 class ListCommand extends Command {
   async run() {
-    const {flags} =await  this.parse(ListCommand)
+    const {flags} = await this.parse(ListCommand)
+    const webpagesDir = getWebpagesDir(this.config)
+    migrateLegacyConfigs(this.config, message => this.logToStderr(message))
     let localAvailablePages = []
-    for (const file of fs.readdirSync(path.join(__dirname, '../../webpages'))) {
-      let filePath = path.join(__dirname, '../../webpages', file)
-      // Skip directories
-      if (fs.statSync(filePath).isDirectory()) {
-        continue
-      }
+    for (const file of listWebpageFiles(webpagesDir)) {
+      let filePath = path.join(webpagesDir, file)
       let fileContent = fs.readFileSync(filePath, 'utf8')
       if (fileContent.length > 0) {
         try {
@@ -31,7 +26,7 @@ class ListCommand extends Command {
             file: file,
             name: webpage.name,
             page: url,
-            instructionCount: webpage.instructions.length,
+            instructionCount: Array.isArray(webpage.instructions) ? webpage.instructions.length : 0,
           })
         } catch (error) {
           this.warn("Failed listing file: '" + filePath + "', error: " + error)

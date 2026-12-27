@@ -34,6 +34,7 @@
   "type": "module",
   "files": [
     "/bin",
+    "/global-fields.example.json",
     ".oclif.manifest.json",
     "/npm-shrinkwrap.json",
     "/oclif.manifest.json",
@@ -66,7 +67,7 @@
     "postpack": "rm -f oclif.manifest.json",
     "posttest": "eslint .",
     "prepack": "oclif-dev manifest && oclif-dev readme",
-    "test": "echo NO TESTS",
+    "test": "node --test",
     "version": "oclif-dev readme && git add README.md"
   }
 }
