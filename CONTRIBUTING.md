@@ -14,11 +14,16 @@ Thank you for your interest in contributing to auto-browser! This document provi
    ```bash
    npm install
    ```
-4. **Set up your environment**:
+4. **Set up your environment** (optional: keep development configs inside the checkout):
    ```bash
+   export AUTO_BROWSER_CONFIG_DIR="$PWD"
    cp global-fields.example.json global-fields.json
    # Edit global-fields.json with your test data
    ```
+   Without `AUTO_BROWSER_CONFIG_DIR`, configs are stored in oclif's per-user
+   configuration directory (see [README](README.md#where-configurations-are-stored)).
+   Existing checkout-local files are copied automatically on first run if
+   `AUTO_BROWSER_CONFIG_DIR` is not set.
    If you use `$env{...}` variables or the `quiz` instruction (`GEMINI_API_KEY`), export them in your shell or configure a local `.env` file.
 
 ## Development Workflow
@@ -37,6 +42,9 @@ auto-browser browse --debug
 ### Testing Your Changes
 
 ```bash
+# Run unit tests and eslint
+npm test
+
 # Validate configurations
 auto-browser browse --dryRun
 

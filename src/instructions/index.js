@@ -1,12 +1,12 @@
 import fs from 'fs'
+import path from 'path'
+import {fileURLToPath} from 'url'
 
 const exceptions = new Set(['index.js', 'abstract-instruction.js'])
 // the instructions to be populated
 let instructions = {}
 
-import {URL} from 'url'
-const __filename = new URL('', import.meta.url).pathname
-const __dirname = new URL('.', import.meta.url).pathname
+const __dirname = path.dirname(fileURLToPath(import.meta.url))
 var normalizedPath = __dirname
 
 /**

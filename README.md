@@ -52,6 +52,35 @@ auto-browser browse --dryRun
 auto-browser list
 ```
 
+## Where Configurations Are Stored
+
+Configurations are stored in oclif's per-user configuration directory
+(`this.config.configDir`), outside the installed npm package, so updating or
+reinstalling `auto-browser` never overwrites your data:
+
+- Linux/macOS: `~/.config/auto-browser/` (or `$XDG_CONFIG_HOME/auto-browser/`)
+- Windows: `%LOCALAPPDATA%\auto-browser\`
+
+Set `AUTO_BROWSER_CONFIG_DIR` to override this location (for example, set it to
+the repository root during local development).
+
+```text
+<configDir>/
+├── webpages/            # Webpage JSON configs created by `generate` and run by `browse`
+└── global-fields.json   # Optional form data used by `cleverfill` (see global-fields.example.json)
+```
+
+### Upgrading from an older version
+
+Older versions stored `webpages/*.json` and `global-fields.json` inside the
+package itself.
+
+- **npm installs:** npm deletes the old package directory during an upgrade.
+  Copy these files into `<configDir>` **before** upgrading, otherwise they are lost.
+- **Git checkouts:** the files are copied into `<configDir>` once, on the first
+  run. Existing files in `<configDir>` are never overwritten and the originals are
+  kept. Nothing is copied while `AUTO_BROWSER_CONFIG_DIR` is set.
+
 ## Configuration Example
 
 ```json

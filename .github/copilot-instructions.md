@@ -42,7 +42,11 @@ class SomeInstruction {
 
 #### 2. Configuration Format (JSON-based)
 
-Webpage configurations are stored in `webpages/` as JSON files:
+Webpage configurations are stored as JSON files in `<configDir>/webpages/`, where
+`<configDir>` is oclif's per-user `this.config.configDir` (overridable via
+`AUTO_BROWSER_CONFIG_DIR`). Always resolve user config paths through
+`src/utils/config-paths.js` — never relative to `__dirname` — so npm upgrades
+never overwrite user data:
 
 ```json
 {
@@ -58,7 +62,8 @@ Webpage configurations are stored in `webpages/` as JSON files:
 
 #### 3. Global Fields Pattern
 
-The `cleverfill` instruction uses `global-fields.json` for form auto-completion:
+The `cleverfill` instruction uses `<configDir>/global-fields.json` (resolved via
+`getGlobalFieldsFile`) for form auto-completion:
 
 ```json
 [
@@ -170,6 +175,6 @@ const previousValue = context.capturedValue
 
 ## Security & Privacy
 
-- **Personal data** stored in `global-fields.json` (gitignored)
+- **Personal data** stored in `<configDir>/global-fields.json` (legacy checkout-local file is gitignored)
 - **User data directory** contains cookies and session data (should not be committed)
 - No built-in encryption—users should secure sensitive configuration files externally
