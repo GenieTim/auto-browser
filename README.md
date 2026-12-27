@@ -52,6 +52,32 @@ auto-browser browse --dryRun
 auto-browser list
 ```
 
+## Where Configurations Are Stored
+
+Your configurations belong to you, not to the installed npm package. `auto-browser`
+stores them in oclif's per-user configuration directory:
+
+- Linux/macOS: `~/.config/auto-browser/` (or `$XDG_CONFIG_HOME/auto-browser/`)
+- Windows: `%LOCALAPPDATA%\auto-browser\`
+
+Set `AUTO_BROWSER_CONFIG_DIR` to use a different directory.
+
+```text
+<configDir>/
+├── webpages/            # One JSON task per file; created by `auto-browser generate`
+└── global-fields.json   # Optional form data used by the `cleverfill` instruction
+```
+
+`generate` writes to this directory, while `browse` and `list` read from it.
+Updating or reinstalling `auto-browser` therefore leaves your tasks and personal
+form data untouched. A `global-fields.json` template is available in
+[`global-fields.example.json`](global-fields.example.json).
+
+If you are upgrading from an older version that kept these files inside the package
+directory, move your `webpages/*.json` files and `global-fields.json` into the
+configuration directory once. For development, setting `AUTO_BROWSER_CONFIG_DIR` to
+the checkout root keeps the same files inside the checkout.
+
 ## Configuration Example
 
 ```json
