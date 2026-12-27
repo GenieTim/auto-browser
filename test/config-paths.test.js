@@ -85,6 +85,7 @@ describe('config-paths', () => {
     fs.writeFileSync(path.join(bracketDir, 'b.json'), '{}')
     fs.writeFileSync(path.join(bracketDir, 'a.json'), '{}')
     fs.writeFileSync(path.join(bracketDir, 'notes.txt'), 'ignored')
+    fs.writeFileSync(path.join(bracketDir, '.disabled.json'), '{}')
     fs.mkdirSync(path.join(bracketDir, 'nested.json'))
     assert.deepEqual(listWebpageFiles(bracketDir), ['a.json', 'b.json'])
   })
@@ -125,6 +126,57 @@ describe('config-paths', () => {
       globalFields: false,
     })
     assert.equal(messages.length, 1)
+  })
+
+  it('does not bring back migrated files that the user deleted', () => {
+    fs.mkdirSync(path.join(root, 'webpages'))
+    fs.writeFileSync(path.join(root, 'webpages', 'a.json'), '{}')
+    fs.writeFileSync(path.join(root, 'global-fields.json'), '[]')
+    assert.deepEqual(migrateLegacyConfigs(config), {webpages: 1, globalFields: true})
+
+    fs.rmSync(path.join(getWebpagesDir(config), 'a.json'))
+    fs.rmSync(getGlobalFieldsFile(config))
+    assert.deepEqual(migrateLegacyConfigs(config), {webpages: 0, globalFields: false})
+    assert.deepEqual(listWebpageFiles(getWebpagesDir(config)), [])
+
+    // another installation is still migrated
+    const otherRoot = path.join(tmp, 'other-package')
+    fs.cpSync(root, otherRoot, {recursive: true})
+    assert.deepEqual(migrateLegacyConfigs({configDir, root: otherRoot}), {webpages: 1, globalFields: true})
+  })
+
+  it('logs failed migrations instead of throwing, and retries them', () => {
+    fs.mkdirSync(path.join(root, 'webpages'))
+    fs.writeFileSync(path.join(root, 'webpages', 'a.json'), '{}')
+    // a file in place of the webpages directory makes copying fail
+    fs.mkdirSync(configDir)
+    fs.writeFileSync(getWebpagesDir(config), '')
+
+    const messages = []
+    assert.deepEqual(migrateLegacyConfigs(config, m => messages.push(m)), {webpages: 0, globalFields: false})
+    assert.equal(messages.length, 1)
+    assert.match(messages[0], /Could not migrate .*a\.json/)
+
+    fs.rmSync(getWebpagesDir(config))
+    assert.deepEqual(migrateLegacyConfigs(config), {webpages: 1, globalFields: false})
+  })
+
+  it('skips migration when the config directory is overridden', () => {
+    fs.mkdirSync(path.join(root, 'webpages'))
+    fs.writeFileSync(path.join(root, 'webpages', 'a.json'), '{}')
+    const scopedEnvVar = key => (key === 'CONFIG_DIR' ? configDir : undefined)
+    assert.deepEqual(migrateLegacyConfigs({...config, scopedEnvVar}), {webpages: 0, globalFields: false})
+    assert.equal(fs.existsSync(configDir), false)
+  })
+
+  it('lists symlinked configs and ignores dangling links', {skip: process.platform === 'win32'}, () => {
+    const dir = getWebpagesDir(config)
+    fs.mkdirSync(dir, {recursive: true})
+    fs.writeFileSync(path.join(tmp, 'real.json'), '{}')
+    fs.symlinkSync(path.join(tmp, 'real.json'), path.join(dir, 'link.json'))
+    fs.symlinkSync(path.join(tmp, 'missing.json'), path.join(dir, 'dangling.json'))
+    fs.symlinkSync(tmp, path.join(dir, 'directory.json'))
+    assert.deepEqual(listWebpageFiles(dir), ['link.json'])
   })
 
   it('skips migration when configDir is the same as root (dev mode)', () => {
@@ -180,10 +232,12 @@ describe('config-paths', () => {
       instructions: [{goto: 'https://example.invalid'}, {sleep: 1}],
     })
 
-    // list --json must remain valid JSON even if legacy migration logs to stderr
+    // list --json must print valid JSON only
     const listResult = runCli(cliConfigDir, ['list', '--json'])
     assertSucceeded(listResult)
     const pages = JSON.parse(listResult.stdout)
+    // nothing from the checkout may leak into an overridden config directory
+    assert.equal(pages.length, 2)
     assert.ok(pages.some(page => page.file === 'alpha.example.json' && page.name === 'Alpha Config'))
     assert.ok(
       pages.some(

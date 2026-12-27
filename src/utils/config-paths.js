@@ -3,6 +3,8 @@ import path from 'path'
 
 const WEBPAGES_DIR = 'webpages'
 const GLOBAL_FIELDS_FILE = 'global-fields.json'
+// lists the legacy roots that were already migrated, one per line
+const MIGRATION_MARKER_FILE = '.migrated-legacy-roots'
 
 /**
  * Resolve the per-user configuration directory from an oclif Config object
@@ -41,7 +43,24 @@ export function getGlobalFieldsFile(configOrDir) {
 }
 
 /**
+ * Check whether a directory entry is a file, following symlinks.
+ *
+ * @param {string} dir directory containing the entry
+ * @param {fs.Dirent} entry the entry to check
+ * @returns {boolean} true for files and for symlinks pointing to files
+ */
+function isFileEntry(dir, entry) {
+  if (entry.isSymbolicLink()) {
+    // undefined for dangling links
+    return fs.statSync(path.join(dir, entry.name), {throwIfNoEntry: false})?.isFile() ?? false
+  }
+
+  return entry.isFile()
+}
+
+/**
  * List the JSON configuration files in a webpages directory, sorted by name.
+ * Hidden files (starting with a dot) are ignored.
  * Returns an empty array if the directory does not exist.
  *
  * @param {string} webpagesDir directory to scan
@@ -60,16 +79,22 @@ export function listWebpageFiles(webpagesDir) {
   }
 
   return entries
-    .filter(entry => entry.isFile() && entry.name.endsWith('.json'))
+    .filter(
+      entry =>
+        !entry.name.startsWith('.') && entry.name.endsWith('.json') && isFileEntry(webpagesDir, entry),
+    )
     .map(entry => entry.name)
     .sort()
 }
 
 /**
  * Copy existing configurations from the old package-local locations into the user's
- * configuration directory. Non-destructive and idempotent: existing files in configDir
- * are never overwritten, original files are kept, and no directories are created unless
- * there are files to migrate.
+ * configuration directory. Non-destructive: existing files in configDir are never
+ * overwritten, original files are kept, and no directories are created unless there are
+ * files to migrate. Each legacy root is migrated only once, so files the user deletes
+ * from configDir afterwards stay deleted. Skipped if the user overrides the
+ * configuration directory (AUTO_BROWSER_CONFIG_DIR). Failures are logged, not thrown,
+ * and retried on the next run.
  *
  * @param {object} config an oclif Config instance with configDir and root
  * @param {function} [log] optional logging callback (e.g. msg => this.logToStderr(msg))
@@ -78,7 +103,17 @@ export function listWebpageFiles(webpagesDir) {
 export function migrateLegacyConfigs(config, log = () => {}) {
   const configDir = getConfigDir(config)
   const legacyRoot = config?.root
-  if (!legacyRoot || path.resolve(legacyRoot) === path.resolve(configDir)) {
+  if (
+    !legacyRoot ||
+    config.scopedEnvVar?.('CONFIG_DIR') ||
+    path.resolve(legacyRoot) === path.resolve(configDir)
+  ) {
+    return {webpages: 0, globalFields: false}
+  }
+
+  const markerFile = path.join(configDir, MIGRATION_MARKER_FILE)
+  const migratedRoots = fs.existsSync(markerFile) ? fs.readFileSync(markerFile, 'utf8').split('\n') : []
+  if (migratedRoots.includes(path.resolve(legacyRoot))) {
     return {webpages: 0, globalFields: false}
   }
 
@@ -86,28 +121,50 @@ export function migrateLegacyConfigs(config, log = () => {}) {
   const globalFieldsFile = getGlobalFieldsFile(configDir)
   let migratedWebpages = 0
   let migratedGlobalFields = false
+  let failed = false
+  const attempt = (description, action) => {
+    try {
+      action()
+      return true
+    } catch (error) {
+      failed = true
+      log(`Could not ${description}: ${error.message}`)
+      return false
+    }
+  }
 
   const legacyWebpagesDir = path.join(legacyRoot, WEBPAGES_DIR)
   const legacyFiles = listWebpageFiles(legacyWebpagesDir)
   for (const file of legacyFiles) {
     const from = path.join(legacyWebpagesDir, file)
     const to = path.join(webpagesDir, file)
-    if (!fs.existsSync(to)) {
-      fs.mkdirSync(webpagesDir, {recursive: true})
-      fs.copyFileSync(from, to)
+    if (
+      !fs.existsSync(to) &&
+      attempt(`migrate ${from}`, () => {
+        fs.mkdirSync(webpagesDir, {recursive: true})
+        fs.copyFileSync(from, to)
+      })
+    ) {
       migratedWebpages += 1
     }
   }
 
   const legacyGlobalFieldsFile = path.join(legacyRoot, GLOBAL_FIELDS_FILE)
-  if (
-    fs.existsSync(legacyGlobalFieldsFile) &&
-    fs.statSync(legacyGlobalFieldsFile).isFile() &&
-    !fs.existsSync(globalFieldsFile)
-  ) {
-    fs.mkdirSync(path.dirname(globalFieldsFile), {recursive: true})
-    fs.copyFileSync(legacyGlobalFieldsFile, globalFieldsFile)
-    migratedGlobalFields = true
+  const hasLegacyGlobalFields =
+    fs.existsSync(legacyGlobalFieldsFile) && fs.statSync(legacyGlobalFieldsFile).isFile()
+  if (hasLegacyGlobalFields && !fs.existsSync(globalFieldsFile)) {
+    migratedGlobalFields = attempt(`migrate ${legacyGlobalFieldsFile}`, () => {
+      fs.mkdirSync(path.dirname(globalFieldsFile), {recursive: true})
+      fs.copyFileSync(legacyGlobalFieldsFile, globalFieldsFile)
+    })
+  }
+
+  if (!failed && (legacyFiles.length > 0 || hasLegacyGlobalFields)) {
+    // only written after a complete migration, so that a failed one is retried
+    attempt(`write ${markerFile}`, () => {
+      fs.mkdirSync(configDir, {recursive: true})
+      fs.appendFileSync(markerFile, path.resolve(legacyRoot) + '\n', 'utf8')
+    })
   }
 
   if (migratedWebpages > 0 || migratedGlobalFields) {

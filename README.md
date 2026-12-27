@@ -70,10 +70,16 @@ the repository root during local development).
 └── global-fields.json   # Optional form data used by `cleverfill` (see global-fields.example.json)
 ```
 
-On the first run after upgrading from an older version, any existing
-package-local `webpages/*.json` files and `global-fields.json` are automatically
-copied into `<configDir>`. Existing files in `<configDir>` are never overwritten
-and the originals are kept.
+### Upgrading from an older version
+
+Older versions stored `webpages/*.json` and `global-fields.json` inside the
+package itself.
+
+- **npm installs:** npm deletes the old package directory during an upgrade.
+  Copy these files into `<configDir>` **before** upgrading, otherwise they are lost.
+- **Git checkouts:** the files are copied into `<configDir>` once, on the first
+  run. Existing files in `<configDir>` are never overwritten and the originals are
+  kept. Nothing is copied while `AUTO_BROWSER_CONFIG_DIR` is set.
 
 ## Configuration Example
 
